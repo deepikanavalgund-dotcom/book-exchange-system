@@ -1,0 +1,440 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Roles: modelled as an enum (fixed set, enforced by the DB). Role is ONLY ever changed by an admin via the API.
+enum Role {
+  USER
+  ADMIN
+}
+enum CopyStatus {
+  AVAILABLE
+  BORROWED
+  MAINTENANCE
+  LOST
+}
+enum CopySource {
+  PURCHASED
+  DONATED
+}
+enum DonationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  RECEIVED
+}
+enum BorrowRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+enum LoanStatus {
+  ACTIVE
+  RETURN_REQUESTED
+  RETURNED
+  OVERDUE
+}
+enum ExchangeType {
+  PEER
+  LIBRARY_MANAGED
+}
+enum ListingStatus {
+  AVAILABLE
+  RESERVED
+  EXCHANGED
+  WITHDRAWN
+}
+enum ExchangeStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  COMPLETED
+}
+enum SessionKind {
+  FOCUS
+  SHORT_BREAK
+  LONG_BREAK
+}
+
+model User {
+  id             String    @id @default(cuid())
+  name           String
+  email          String    @unique
+  passwordHash   String?
+  googleId       String?   @unique
+  avatarUrl      String?
+  role           Role      @default(USER)
+  isActive       Boolean   @default(true)
+  emailVerified  Boolean   @default(false)
+  verifyTokenHash String?
+  verifyExpires  DateTime?
+  resetTokenHash String?
+  resetExpires   DateTime?
+  bio            String?
+  institution    String?
+  studentId      String?
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  donations        Donation[]
+  borrowRequests   BorrowRequest[]
+  loans            BorrowTransaction[]
+  listings         ExchangeListing[]
+  exchangeRequests ExchangeRequest[]
+  readingProgress  ReadingProgress[]
+  bookmarks        Bookmark[]
+  sessions         StudySession[]
+  goals            DailyStudyGoal[]
+  tasks            StudyTask[]
+  subjects         StudySubject[]
+  notifications    Notification[]
+  wishlist         Wishlist[]
+  recentViews      RecentView[]
+  auditLogs        AuditLog[]
+
+  @@index([role])
+  @@index([createdAt])
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  books     Book[]
+}
+
+model Book {
+  id              String   @id @default(cuid())
+  title           String
+  author          String
+  authorBio       String?
+  isbn            String?  @unique
+  description     String   @default("")
+  coverUrl        String?
+  publisher       String?
+  publishedYear   Int?
+  language        String   @default("English")
+  pages           Int?
+  categoryId      String
+  category        Category @relation(fields: [categoryId], references: [id])
+  totalCopies     Int      @default(0)
+  availableCopies Int      @default(0)
+  borrowCount     Int      @default(0)
+  viewCount       Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  copies          BookCopy[]
+  borrowRequests  BorrowRequest[]
+  loans           BorrowTransaction[]
+  ebook           Ebook?
+  wishlist        Wishlist[]
+  recentViews     RecentView[]
+  exchangeRequests ExchangeRequest[]
+  donations       Donation[]
+
+  @@index([categoryId])
+  @@index([title])
+  @@index([author])
+  @@index([createdAt])
+  @@index([borrowCount])
+}
+
+model BookCopy {
+  id        String     @id @default(cuid())
+  bookId    String
+  book      Book       @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  barcode   String     @unique
+  condition String     @default("Good")
+  status    CopyStatus @default(AVAILABLE)
+  source    CopySource @default(PURCHASED)
+  createdAt DateTime   @default(now())
+  loans     BorrowTransaction[]
+
+  @@index([bookId, status])
+}
+
+model Donation {
+  id          String         @id @default(cuid())
+  donorId     String
+  donor       User           @relation(fields: [donorId], references: [id], onDelete: Cascade)
+  title       String
+  author      String
+  categoryId  String?
+  categoryName String
+  condition   String
+  description String
+  coverUrl    String?
+  status      DonationStatus @default(PENDING)
+  adminNote   String?
+  bookId      String?
+  book        Book?          @relation(fields: [bookId], references: [id], onDelete: SetNull)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([donorId])
+  @@index([status])
+}
+
+model BorrowRequest {
+  id        String              @id @default(cuid())
+  userId    String
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookId    String
+  book      Book                @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  days      Int                 @default(14)
+  status    BorrowRequestStatus @default(PENDING)
+  adminNote String?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+  loan      BorrowTransaction?
+
+  @@index([userId])
+  @@index([status])
+  @@index([bookId])
+}
+
+model BorrowTransaction {
+  id               String        @id @default(cuid())
+  requestId        String        @unique
+  request          BorrowRequest @relation(fields: [requestId], references: [id])
+  userId           String
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookId           String
+  book             Book          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  copyId           String
+  copy             BookCopy      @relation(fields: [copyId], references: [id])
+  borrowedAt       DateTime      @default(now())
+  dueDate          DateTime
+  returnedAt       DateTime?
+  status           LoanStatus    @default(ACTIVE)
+  reminderSent     Boolean       @default(false)
+  overdueNotified  Boolean       @default(false)
+  returnRecord     ReturnRecord?
+
+  @@index([userId, status])
+  @@index([dueDate])
+  @@index([status])
+}
+
+model ReturnRecord {
+  id            String            @id @default(cuid())
+  transactionId String            @unique
+  transaction   BorrowTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  receivedById  String
+  conditionNote String?
+  returnedAt    DateTime          @default(now())
+}
+
+model ExchangeListing {
+  id          String         @id @default(cuid())
+  ownerId     String
+  owner       User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title       String
+  author      String
+  category    String
+  condition   String
+  description String
+  imageUrl    String?
+  type        ExchangeType   @default(PEER)
+  status      ListingStatus  @default(AVAILABLE)
+  wantedInReturn String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  requests    ExchangeRequest[]
+
+  @@index([ownerId])
+  @@index([status])
+}
+
+// A request is either against a peer listing (listingId) or a library book (bookId, library-managed).
+model ExchangeRequest {
+  id           String          @id @default(cuid())
+  requesterId  String
+  requester    User            @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+  listingId    String?
+  listing      ExchangeListing? @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  bookId       String?
+  book         Book?           @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  type         ExchangeType    @default(PEER)
+  offeredTitle String
+  offeredAuthor String?
+  offeredCondition String?
+  message      String?
+  status       ExchangeStatus  @default(PENDING)
+  adminNote    String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([requesterId])
+  @@index([listingId])
+  @@index([status])
+}
+
+model Ebook {
+  id          String   @id @default(cuid())
+  bookId      String   @unique
+  book        Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  filePath    String   // stored file name (server/uploads/ebooks) or absolute https URL
+  pages       Int?
+  // Distribution rights: the file is only served when rightsConfirmed = true.
+  rightsConfirmed Boolean @default(false)
+  rightsNote  String   @default("")
+  createdAt   DateTime @default(now())
+  progress    ReadingProgress[]
+  bookmarks   Bookmark[]
+}
+
+model ReadingProgress {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ebookId    String
+  ebook      Ebook    @relation(fields: [ebookId], references: [id], onDelete: Cascade)
+  page       Int      @default(1)
+  totalPages Int?
+  finished   Boolean  @default(false)
+  lastReadAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, ebookId])
+  @@index([userId, lastReadAt])
+}
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ebookId   String
+  ebook     Ebook    @relation(fields: [ebookId], references: [id], onDelete: Cascade)
+  page      Int
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@unique([userId, ebookId, page])
+}
+
+model StudySubject {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name   String
+  color  String @default("#5b3df5")
+  sessions StudySession[]
+  tasks  StudyTask[]
+
+  @@unique([userId, name])
+}
+
+model StudySession {
+  id         String       @id @default(cuid())
+  userId     String
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind       SessionKind  @default(FOCUS)
+  minutes    Int
+  completed  Boolean      @default(true)
+  subjectId  String?
+  subject    StudySubject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  startedAt  DateTime     @default(now())
+  day        String       // YYYY-MM-DD in the user's local day (client-supplied, validated)
+
+  @@index([userId, day])
+}
+
+model DailyStudyGoal {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day          String
+  goalMinutes  Int      @default(120)
+  readingGoalPages Int  @default(20)
+  pagesRead    Int      @default(0)
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, day])
+}
+
+model StudyTask {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subjectId String?
+  subject   StudySubject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  title     String
+  day       String
+  minutes   Int      @default(0)
+  done      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, day])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  message   String
+  link      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, read, createdAt])
+}
+
+model Wishlist {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookId    String
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, bookId])
+}
+
+model RecentView {
+  id       String   @id @default(cuid())
+  userId   String
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookId   String
+  book     Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  viewedAt DateTime @default(now())
+
+  @@unique([userId, bookId])
+  @@index([userId, viewedAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  entityId  String?
+  meta      Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actorId])
+}
+
+model ContactMessage {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  subject   String
+  message   String
+  createdAt DateTime @default(now())
+}
